@@ -123,9 +123,19 @@ async def test_missing_route_even_when_advertised(api):
     assert_request(send)
 
 
+async def test_malformed_api_url_is_not_echoed(api, monkeypatch):
+    monkeypatch.setenv("ORCA_API_URL", f"http://user:{PRINTER_SECRET}@orca.example.test:not-a-port")
+    result = await server.send_to_printer("part.gcode")
+    assert result["error"] == "orca_api_not_configured"
+    assert PRINTER_SECRET not in json.dumps(result)
+    assert not api.calls
+
+
 @pytest.mark.parametrize(("code", "error"), [
     (401, "unauthorized"),
+    (400, "trial_not_allowed"),
     (403, "blocked_by_remote_api_policy"),
+    (409, "busy"),
     (409, "not_sliced"),
     (422, "unsupported_print_host"),
 ])

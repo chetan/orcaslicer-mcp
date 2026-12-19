@@ -119,6 +119,7 @@ _PRINTER_SEND_REFUSALS = {
     "no_print_host": "Configure the active print host in OrcaSlicer before sending.",
     "unsupported_print_host": "This print host does not support this send operation. Use the OrcaSlicer window.",
     "unsupported_post_processing": "This slice uses post-processing that requires sending from the OrcaSlicer window.",
+    "trial_not_allowed": "OrcaSlicer does not send slices during trial runs.",
 }
 
 
@@ -473,7 +474,7 @@ class OrcaClient:
             status = await self.get_status()
         except Unauthorized as e:
             raise PrinterSendError("unauthorized", str(e)) from None
-        except (ApiError, httpx.HTTPError, ValueError, AttributeError):
+        except (ApiError, httpx.HTTPError, httpx.InvalidURL, ValueError, AttributeError, RecursionError):
             raise PrinterSendError("status_unavailable",
                                    "Could not check OrcaSlicer's status. No send was attempted.") from None
         capabilities = status.get("capabilities")
@@ -496,13 +497,13 @@ class OrcaClient:
         mark_reached()
         try:
             response = await self._send("POST", "/api/v1/printer/send", json=body, check_status=False)
-        except (ApiError, httpx.HTTPError, ValueError):
+        except (ApiError, httpx.HTTPError, httpx.InvalidURL, ValueError):
             raise PrinterSendError("printer_send_outcome_unknown", _PRINTER_SEND_UNKNOWN) from None
 
         code = response.status_code
         try:
             reply = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             reply = {}
         reply = reply if isinstance(reply, dict) else {}
         if code == 401:

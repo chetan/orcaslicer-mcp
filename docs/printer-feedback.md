@@ -14,7 +14,9 @@ The server finds the printer through OrcaSlicer. It reads the address from the a
 
 Use a chetan/OrcaSlicer build that lists `printer_send` in `get_status` → `capabilities`. In **Preferences → Remote API**, enable the API and tick **Allow script, G-code and connection edits**. That preference also unlocks those sensitive edits; see [Security](security.md). Builds without the capability and the stock plugin need a manual send from OrcaSlicer.
 
-If the user explicitly confirms starting the print for this plate and printer, pass both `start_print=true` and `confirm_start=true`. A `queued` result means OrcaSlicer accepted the job; check its upload queue for the result. `complete` means the upload completed; check the printer itself for print status. On a timeout, disconnect, or unrecognized reply after submission, check OrcaSlicer's upload queue and the printer. The connector never automatically repeats the send.
+The fork currently supports plain G-code via OctoPrint, Moonraker, and the first-generation Elegoo Centauri Carbon (ElegooLink). Profiles that require 3MF or post-processing use the interactive Send dialog.
+
+If the user explicitly confirms starting the print for this plate and printer, pass both `start_print=true` and `confirm_start=true`. The fork returns `queued` when OrcaSlicer accepts the job; check **Window → Print Host Upload Queue** for the result. If a build returns `complete`, that confirms the upload; check the printer itself for print status. On a timeout, disconnect, or unrecognized reply after submission, check OrcaSlicer's upload queue and the printer. The connector never automatically repeats the send.
 
 To run this fork's Python connector from a local wheel, set the MCP command to `uvx` and its arguments to `["--from", "/absolute/path/to/orcaslicer_mcp-0.1.30-py3-none-any.whl", "orcaslicer-mcp"]`. Keep your existing OrcaSlicer API settings.
 

@@ -11,6 +11,7 @@ import sys
 import uuid
 from pathlib import Path
 from typing import Annotated, Literal
+from httpx import InvalidURL
 from mcp.server.mcpserver import MCPServer, Image, Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
@@ -1990,7 +1991,7 @@ async def send_to_printer(
     try:
         async with _client() as c:
             result = await c.send_to_printer(filename, start_print=start_print, confirm_start=confirm_start)
-    except ConfigError:
+    except (ConfigError, InvalidURL):
         return {"error": "orca_api_not_configured",
                 "detail": "Check the OrcaSlicer Remote API connection. No send was attempted."}
     except PrinterSendError as e:
