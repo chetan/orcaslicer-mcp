@@ -111,6 +111,9 @@ _PRINTER_SEND_REFUSALS = {
         "Ask the user to enable 'Allow script, G-code and connection edits' in Preferences > Remote API."),
     "bad_filename": _PRINTER_SEND_FILENAME_DETAIL,
     "start_confirmation_required": "Starting a print requires explicit user confirmation.",
+    "submission_token_stale": ("The reviewed submission token is missing or no longer current. "
+                               "Use get_status and ask the user to review and confirm the specific "
+                               "printer and plate again. Do not retry automatically."),
     "busy": "OrcaSlicer is busy. Check the slicer and its upload queue.",
     "slicing": "Wait for slicing to finish before sending the plate.",
     "not_sliced": "Slice the active plate before sending it.",
@@ -461,14 +464,17 @@ class OrcaClient:
         return await self._request("PUT", "/api/v1/printer/device", json={"id": dev_id})
 
     async def send_to_printer(self, filename: str, start_print: bool = False,
-                              confirm_start: bool = False) -> dict:
+                              confirm_start: bool = False, submission_token: str | None = None) -> dict:
         """Send the active slice once; expose only recognized outcomes and safe error text."""
-        if not isinstance(filename, str) or not _PRINTER_SEND_FILENAME.fullmatch(filename) or ".." in filename:
-            raise PrinterSendError("bad_filename", _PRINTER_SEND_FILENAME_DETAIL)
         if type(start_print) is not bool or type(confirm_start) is not bool:
             raise PrinterSendError("invalid_print_flags", "start_print and confirm_start must be booleans.")
         if start_print and not confirm_start:
             raise PrinterSendError("start_confirmation_required", _PRINTER_SEND_REFUSALS["start_confirmation_required"])
+        if (start_print or submission_token is not None) and (
+                not isinstance(submission_token, str) or not submission_token):
+            raise PrinterSendError("submission_token_stale", _PRINTER_SEND_REFUSALS["submission_token_stale"])
+        if not isinstance(filename, str) or not _PRINTER_SEND_FILENAME.fullmatch(filename) or ".." in filename:
+            raise PrinterSendError("bad_filename", _PRINTER_SEND_FILENAME_DETAIL)
 
         try:
             status = await self.get_status()
@@ -483,6 +489,8 @@ class OrcaClient:
                                    "The OrcaSlicer MCP plugin cannot send a slice. " + _PRINTER_SEND_UNSUPPORTED)
         if not isinstance(capabilities, list) or "printer_send" not in capabilities:
             raise PrinterSendError("printer_send_unsupported", _PRINTER_SEND_UNSUPPORTED)
+        if submission_token is not None and status.get("printer_send_token") != submission_token:
+            raise PrinterSendError("submission_token_stale", _PRINTER_SEND_REFUSALS["submission_token_stale"])
         if status.get("sensitive_keys_allowed") is not True:
             raise PrinterSendError("blocked_by_remote_api_policy",
                                    _PRINTER_SEND_REFUSALS["blocked_by_remote_api_policy"])
@@ -494,6 +502,8 @@ class OrcaClient:
         # The native handler rechecks the current plate, host and policy. A timeout can happen
         # after it queued the job. Do not use a retry helper for this request.
         body = {"filename": filename, "start_print": start_print, "confirm_start": confirm_start}
+        if submission_token is not None:
+            body["submission_token"] = submission_token
         mark_reached()
         try:
             response = await self._send("POST", "/api/v1/printer/send", json=body, check_status=False)

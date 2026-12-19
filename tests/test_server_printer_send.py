@@ -15,12 +15,14 @@ from orcaslicer_mcp.errors import PrinterSendError
 BASE = "http://orca.example.test:13130"
 API = f"{BASE}/api/v1"
 TOKEN = "fake-orca-token"
+SUBMISSION_TOKEN = "reviewed-slice-and-printer"
 PRINTER_SECRET = "fake-printer-secret"
 STATUS = {
     "capabilities": ["status", "printer_send"],
     "sensitive_keys_allowed": True,
     "slice_result_valid": True,
     "slicing": False,
+    "printer_send_token": SUBMISSION_TOKEN,
 }
 
 
@@ -35,13 +37,16 @@ def api(monkeypatch):
         yield router
 
 
-def assert_request(route, *, start_print=False, confirm_start=False):
+def assert_request(route, *, start_print=False, confirm_start=False, submission_token=None):
     assert route.call_count == 1
     request = route.calls[0].request
     assert request.headers["X-Api-Token"] == TOKEN
-    assert json.loads(request.content) == {
+    expected = {
         "filename": "part.gcode", "start_print": start_print, "confirm_start": confirm_start,
     }
+    if submission_token is not None:
+        expected["submission_token"] = submission_token
+    assert json.loads(request.content) == expected
 
 
 async def test_upload_only_by_default_and_reports_queued(api):
@@ -50,6 +55,7 @@ async def test_upload_only_by_default_and_reports_queued(api):
     })
     status = await server.get_status()
     assert "printer_send" in status["capabilities"]
+    assert status["printer_send_token"] == SUBMISSION_TOKEN
     result = await server.send_to_printer("part.gcode")
     assert_request(send)
     assert result["status"] == "queued"
@@ -61,11 +67,13 @@ async def test_upload_only_by_default_and_reports_queued(api):
 
 async def test_confirmed_start_reports_upload_completion_only(api):
     send = api.post(f"{API}/printer/send").respond(200, json={"status": "complete"})
-    result = await server.send_to_printer("part.gcode", start_print=True, confirm_start=True)
-    assert_request(send, start_print=True, confirm_start=True)
+    result = await server.send_to_printer("part.gcode", start_print=True, confirm_start=True,
+                                          submission_token=SUBMISSION_TOKEN)
+    assert_request(send, start_print=True, confirm_start=True, submission_token=SUBMISSION_TOKEN)
     assert result["status"] == "complete"
     assert result["start_print_requested"] is True
     assert "check the printer" in result["headline"]
+    assert SUBMISSION_TOKEN not in json.dumps(result)
 
 
 async def test_confirmation_by_itself_is_upload_only(api):
@@ -77,6 +85,9 @@ async def test_confirmation_by_itself_is_upload_only(api):
 
 @pytest.mark.parametrize(("filename", "flags", "error"), [
     ("part.gcode", {"start_print": True}, "start_confirmation_required"),
+    ("part.gcode", {"start_print": True, "submission_token": "stale"}, "start_confirmation_required"),
+    ("part.gcode", {"start_print": True, "confirm_start": True}, "submission_token_stale"),
+    ("part.gcode", {"start_print": True, "confirm_start": True, "submission_token": ""}, "submission_token_stale"),
     ("part.gcode", {"start_print": True, "confirm_start": "true"}, "invalid_print_flags"),
     ("../part.gcode", {}, "bad_filename"),
     ("C:\\part.gcode", {}, "bad_filename"),
@@ -114,6 +125,42 @@ async def test_preflight_refusals_do_not_post(api, status, error):
     result = await server.send_to_printer("part.gcode")
     assert result["error"] == error
     assert not send.called
+
+
+@pytest.mark.parametrize("current", [None, "new-slice-and-printer"])
+async def test_stale_or_unavailable_token_never_posts(api, current):
+    status = {k: v for k, v in STATUS.items() if k != "printer_send_token"}
+    if current is not None:
+        status["printer_send_token"] = current
+    api.get(f"{API}/status").respond(200, json=status)
+    send = api.post(f"{API}/printer/send").respond(202, json={"status": "queued"})
+    result = await server.send_to_printer("part.gcode", start_print=True, confirm_start=True,
+                                          submission_token=SUBMISSION_TOKEN)
+    assert result["error"] == "submission_token_stale"
+    assert "Do not retry automatically" in result["detail"]
+    assert SUBMISSION_TOKEN not in json.dumps(result)
+    assert not send.called
+
+
+async def test_upload_only_works_when_status_has_no_token(api):
+    api.get(f"{API}/status").respond(200, json={k: v for k, v in STATUS.items() if k != "printer_send_token"})
+    send = api.post(f"{API}/printer/send").respond(202, json={"status": "queued"})
+    result = await server.send_to_printer("part.gcode")
+    assert result["status"] == "queued"
+    assert_request(send)
+
+
+async def test_native_stale_response_after_successful_preflight_is_not_retried(api):
+    send = api.post(f"{API}/printer/send").respond(409, json={
+        "error": "submission_token_stale", "detail": PRINTER_SECRET, "submission_token": "new-token",
+    })
+    result = await server.send_to_printer("part.gcode", start_print=True, confirm_start=True,
+                                          submission_token=SUBMISSION_TOKEN)
+    assert result["error"] == "submission_token_stale"
+    assert "Do not retry automatically" in result["detail"]
+    assert PRINTER_SECRET not in json.dumps(result)
+    assert "new-token" not in json.dumps(result)
+    assert_request(send, start_print=True, confirm_start=True, submission_token=SUBMISSION_TOKEN)
 
 
 async def test_missing_route_even_when_advertised(api):

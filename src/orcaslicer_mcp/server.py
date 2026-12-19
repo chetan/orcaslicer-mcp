@@ -71,8 +71,9 @@ SERVER_INSTRUCTIONS = (
     "6. A slice in progress: wait with slice_and_wait or get_slice_status; do not start another.\n"
     "7. Printer tools (get_printer_status, wait_for_printer, list_print_history, check_printer_match) read the "
     "printer; recall_prints and save_gcode keep slice and print outcomes for next time.\n"
-    "send_to_printer uploads the active slice by default. Set confirm_start only after the user explicitly "
-    "confirms a print start. Never retry a send whose outcome is unknown.\n"
+    "send_to_printer uploads by default. For a print start, get_status, ask the user to review and confirm "
+    "the specific printer and plate, then pass the reviewed printer_send_token as submission_token with both "
+    "start flags true. Never retry a stale or unknown send automatically.\n"
     "Object tools take the stable id from list_objects; plate tools take the 0-based plate index."
 )
 
@@ -117,8 +118,9 @@ async def _call_tool_normalized(name, arguments, context=None):
     if name == "send_to_printer":
         # The SDK also accepts booleans encoded as JSON strings; require literal
         # booleans before that coercion for this tool's print-start confirmation.
-        if any(key not in {"filename", "start_print", "confirm_start"} for key in arguments or {}):
-            raise ToolError("send_to_printer accepts only filename, start_print and confirm_start.")
+        if any(key not in {"filename", "start_print", "confirm_start", "submission_token"}
+               for key in arguments or {}):
+            raise ToolError("send_to_printer accepts only filename, start_print, confirm_start and submission_token.")
         if any(type((arguments or {}).get(key, False)) is not bool for key in ("start_print", "confirm_start")):
             raise ToolError("start_print and confirm_start must be JSON booleans.")
     elif tool is not None:
@@ -607,7 +609,9 @@ async def get_status() -> dict:
 
     A build advertising `printer_send` in `capabilities` supports send_to_printer.
     Whether the user has enabled the required preference is reported separately in
-    `sensitive_keys_allowed`.
+    `sensitive_keys_allowed`. An eligible active plate and print host also yield an
+    opaque `printer_send_token`. Keep that exact token with the plate and printer the
+    user reviews; a confirmed start must submit it unchanged.
 
     `connected_to` says in words which one answered: the OrcaSlicer MCP build, or
     `backend: "plugin"`, the OrcaSlicer MCP plugin on stock
@@ -1975,22 +1979,28 @@ async def send_to_printer(
     confirm_start: Annotated[bool, Field(strict=True, description=(
         "Set true only after the user has explicitly confirmed the print start for this plate and printer."
     ))] = False,
+    submission_token: Annotated[str | None, Field(description=(
+        "Exact printer_send_token from the get_status result used for the user's review of this plate "
+        "and printer. Required to start a print; optional for upload only."
+    ))] = None,
 ) -> dict:
     """Upload the current valid slice to OrcaSlicer's active print host. Defaults to upload only.
 
     Requires the printer_send capability and Preferences > Remote API > Allow script, G-code and
-    connection edits. Check the active plate and destination in OrcaSlicer before sending. Pass
-    start_print=true and confirm_start=true only after the user explicitly confirms the print start.
-    The tool does not slice, change the print host, or send to ORCA_PRINTER_URL.
+    connection edits. Before a print start, call get_status, ask the user to review and explicitly
+    confirm the specific printer and plate, then pass start_print=true, confirm_start=true and the
+    reviewed printer_send_token as submission_token. The tool never fills in a token automatically.
+    Upload-only calls can omit it. This tool does not slice, change the print host, or send to ORCA_PRINTER_URL.
 
     A queued result means OrcaSlicer accepted the job; check its upload queue for completion.
     A complete result confirms the upload, not that the printer has started or finished printing.
-    If the outcome is unknown, check the queue and printer before doing anything else. Never retry
-    automatically.
+    If the token is stale, get fresh status and ask the user to review again. If the outcome is unknown,
+    check the queue and printer. Never retry automatically in either case.
     """
     try:
         async with _client() as c:
-            result = await c.send_to_printer(filename, start_print=start_print, confirm_start=confirm_start)
+            result = await c.send_to_printer(filename, start_print=start_print, confirm_start=confirm_start,
+                                             submission_token=submission_token)
     except (ConfigError, InvalidURL):
         return {"error": "orca_api_not_configured",
                 "detail": "Check the OrcaSlicer Remote API connection. No send was attempted."}

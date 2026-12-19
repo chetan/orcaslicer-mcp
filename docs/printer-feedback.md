@@ -16,7 +16,9 @@ Use a chetan/OrcaSlicer build that lists `printer_send` in `get_status` → `cap
 
 The fork currently supports plain G-code via OctoPrint, Moonraker, and the first-generation Elegoo Centauri Carbon (ElegooLink). Profiles that require 3MF or post-processing use the interactive Send dialog.
 
-If the user explicitly confirms starting the print for this plate and printer, pass both `start_print=true` and `confirm_start=true`. The fork returns `queued` when OrcaSlicer accepts the job; check **Window → Print Host Upload Queue** for the result. If a build returns `complete`, that confirms the upload; check the printer itself for print status. On a timeout, disconnect, or unrecognized reply after submission, check OrcaSlicer's upload queue and the printer. The connector never automatically repeats the send.
+For a print start, call `get_status` and ask the user to review and explicitly confirm the specific plate and printer in OrcaSlicer. Pass both `start_print=true` and `confirm_start=true`, and pass the exact `printer_send_token` from the status used for the review as `submission_token`. OrcaSlicer only provides a token for an eligible slice and print host. The connector never fills in or refreshes a token on the caller's behalf. Upload-only calls may omit it.
+
+The fork returns `queued` when OrcaSlicer accepts the job; check **Window → Print Host Upload Queue** for the result. If a build returns `complete`, that confirms the upload; check the printer itself for print status. Do not retry on `submission_token_stale`: get fresh status and have the user review and confirm the printer and plate again. On a timeout, disconnect, or unrecognized reply after submission, check OrcaSlicer's upload queue and the printer. Do not retry automatically.
 
 To run this fork's Python connector from a local wheel, set the MCP command to `uvx` and its arguments to `["--from", "/absolute/path/to/orcaslicer_mcp-0.1.30-py3-none-any.whl", "orcaslicer-mcp"]`. Keep your existing OrcaSlicer API settings.
 

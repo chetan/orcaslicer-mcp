@@ -97,7 +97,7 @@ The trade-off: the build can do everything but replaces your OrcaSlicer. The plu
 - **It knows what you changed.** When you edit something yourself, the assistant is told with its next reply, so it doesn't undo your work.
 - **It stays on your computer.** OrcaSlicer only accepts connections from this computer, and each one needs the token. [Security details](docs/security.md)
 - **Scripts and G-code stay locked.** The assistant can't touch scripts, custom G-code or printer connections. With the build, tick **Allow script, G-code and connection edits** in OrcaSlicer's **Preferences → Remote API**, then ask again. Only that box allows it, and no assistant or API call can tick it. With the plugin it never can.
-- **Sending a slice is opt-in.** The chetan/OrcaSlicer fork advertises `printer_send` in `get_status` on builds that support it. With the same Remote API box enabled, `send_to_printer` can upload the active plate's finished slice via OrcaSlicer's configured print host. Upload is the default; starting a print requires explicit confirmation. See [Send a slice](docs/printer-feedback.md#send-a-slice) for the local connector and what the result means.
+- **Sending a slice is opt-in.** The chetan/OrcaSlicer fork advertises `printer_send` in `get_status` on builds that support it. With the same Remote API box enabled, `send_to_printer` can upload the active plate's finished slice via OrcaSlicer's configured print host. Upload is the default; starting a print requires explicit confirmation of the plate and printer and the submission token from that review. See [Send a slice](docs/printer-feedback.md#send-a-slice) for the local connector and what the result means.
 
 ## Privacy policy
 
