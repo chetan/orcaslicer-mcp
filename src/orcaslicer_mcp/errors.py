@@ -5,6 +5,15 @@ class ApiError(Exception):
     body: dict = {}
 
 
+class PrinterSendError(ApiError):
+    """A sanitized printer-send failure safe to return to the MCP caller."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
 class Unauthorized(ApiError):
     pass
 

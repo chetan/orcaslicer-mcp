@@ -42,6 +42,7 @@ ARGS = {
     "compare_settings": {"key": "layer_height", "values": [0.2, 0.3]},
     "add_modifier": {"object_id": 0, "shape": "box", "size_mm": [10, 10, 10], "settings": {"wall_loops": 4}},
     "run_calibration": {"test": "temperature_tower", "start": 230, "end": 190, "step": 5},
+    "send_to_printer": {"filename": "part.gcode"},
 }
 # Tools that talk to the printer, not OrcaSlicer (the fake printer address is unreachable).
 PRINTER_TOOLS = {"check_printer_match", "get_printer_status", "list_print_history", "wait_for_printer"}

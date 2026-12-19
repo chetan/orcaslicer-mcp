@@ -3,12 +3,13 @@ import asyncio
 import contextvars
 import json
 import math
+import re
 import time
 import httpx
 import websockets
 from .config import Config
 from .errors import (error_from_status, NotReachable, NotFound, ApiError, UiTimeout, OutOfRange,
-                     Validation)
+                     Validation, Unauthorized, PrinterSendError)
 
 POLICY_TOKEN = "blocked_by_remote_api_policy"
 from . import settings_schema
@@ -98,6 +99,28 @@ _STATUS_SEEN: dict[str, tuple[float, dict]] = {}
 REFUSED_KEYS_DETAIL_PLUGIN = ("The OrcaSlicer MCP plugin never lets the assistant change scripts, custom "
                               "G-code or printer connection settings. Change it yourself here.")
 
+_PRINTER_SEND_UNSUPPORTED = ("This tool needs the chetan/OrcaSlicer build with the printer_send capability. "
+                             "Use OrcaSlicer's Send dialog instead.")
+_PRINTER_SEND_UNKNOWN = ("OrcaSlicer did not confirm the outcome. Check its upload queue and the printer "
+                         "before taking any further action. Do not retry automatically.")
+_PRINTER_SEND_FILENAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,121}\.gcode")
+_PRINTER_SEND_FILENAME_DETAIL = ("Use up to 128 ASCII letters, digits, dots, underscores or hyphens, "
+                                "starting with a letter or digit and ending in .gcode. Do not use '..'.")
+_PRINTER_SEND_REFUSALS = {
+    "blocked_by_remote_api_policy": (
+        "Ask the user to enable 'Allow script, G-code and connection edits' in Preferences > Remote API."),
+    "bad_filename": _PRINTER_SEND_FILENAME_DETAIL,
+    "start_confirmation_required": "Starting a print requires explicit user confirmation.",
+    "busy": "OrcaSlicer is busy. Check the slicer and its upload queue.",
+    "slicing": "Wait for slicing to finish before sending the plate.",
+    "not_sliced": "Slice the active plate before sending it.",
+    "slice_not_printable": "Review the slice in OrcaSlicer; it cannot be sent with this operation.",
+    "gcode_file_missing": "OrcaSlicer could not find the sliced G-code. Slice the plate again.",
+    "no_print_host": "Configure the active print host in OrcaSlicer before sending.",
+    "unsupported_print_host": "This print host does not support this send operation. Use the OrcaSlicer window.",
+    "unsupported_post_processing": "This slice uses post-processing that requires sending from the OrcaSlicer window.",
+}
+
 
 # The AI app this connector serves, from the MCP handshake (server.py sets it): OrcaSlicer's Config tab shows
 # "Connected to <app>". A one-item list so the server can set it after import.
@@ -124,7 +147,8 @@ class OrcaClient:
         return float(timeout) if timeout is not None else float(self._cfg.timeout)
 
     async def _send(self, method: str, path: str, *, json=None, params=None,
-                    timeout: float | None = None, headers: dict | None = None) -> httpx.Response:
+                    timeout: float | None = None, headers: dict | None = None,
+                    check_status: bool = True) -> httpx.Response:
         """One request with the transport failures turned into errors an assistant can act on.
         A trial in progress (TRIAL, compare_slices) marks every request it sends."""
         hdrs = dict(headers or {})
@@ -144,7 +168,7 @@ class OrcaClient:
             raise NotReachable(unreachable_message(self._cfg.base_url, e)) from e
         # Any answer from this address ends a skip of panel notes begun when one timed out.
         _NOTE_STUCK.pop(self._cfg.base_url, None)
-        if resp.status_code >= 400:
+        if check_status and resp.status_code >= 400:
             try:
                 body = resp.json()
             except Exception:
@@ -434,6 +458,64 @@ class OrcaClient:
 
     async def select_printer_device(self, dev_id: str) -> dict:
         return await self._request("PUT", "/api/v1/printer/device", json={"id": dev_id})
+
+    async def send_to_printer(self, filename: str, start_print: bool = False,
+                              confirm_start: bool = False) -> dict:
+        """Send the active slice once; expose only recognized outcomes and safe error text."""
+        if not isinstance(filename, str) or not _PRINTER_SEND_FILENAME.fullmatch(filename) or ".." in filename:
+            raise PrinterSendError("bad_filename", _PRINTER_SEND_FILENAME_DETAIL)
+        if type(start_print) is not bool or type(confirm_start) is not bool:
+            raise PrinterSendError("invalid_print_flags", "start_print and confirm_start must be booleans.")
+        if start_print and not confirm_start:
+            raise PrinterSendError("start_confirmation_required", _PRINTER_SEND_REFUSALS["start_confirmation_required"])
+
+        try:
+            status = await self.get_status()
+        except Unauthorized as e:
+            raise PrinterSendError("unauthorized", str(e)) from None
+        except (ApiError, httpx.HTTPError, ValueError, AttributeError):
+            raise PrinterSendError("status_unavailable",
+                                   "Could not check OrcaSlicer's status. No send was attempted.") from None
+        capabilities = status.get("capabilities")
+        if status.get("backend") == "plugin":
+            raise PrinterSendError("printer_send_unsupported",
+                                   "The OrcaSlicer MCP plugin cannot send a slice. " + _PRINTER_SEND_UNSUPPORTED)
+        if not isinstance(capabilities, list) or "printer_send" not in capabilities:
+            raise PrinterSendError("printer_send_unsupported", _PRINTER_SEND_UNSUPPORTED)
+        if status.get("sensitive_keys_allowed") is not True:
+            raise PrinterSendError("blocked_by_remote_api_policy",
+                                   _PRINTER_SEND_REFUSALS["blocked_by_remote_api_policy"])
+        if status.get("slicing") is True:
+            raise PrinterSendError("slicing", _PRINTER_SEND_REFUSALS["slicing"])
+        if status.get("slice_result_valid") is not True:
+            raise PrinterSendError("not_sliced", _PRINTER_SEND_REFUSALS["not_sliced"])
+
+        # The native handler rechecks the current plate, host and policy. A timeout can happen
+        # after it queued the job. Do not use a retry helper for this request.
+        body = {"filename": filename, "start_print": start_print, "confirm_start": confirm_start}
+        mark_reached()
+        try:
+            response = await self._send("POST", "/api/v1/printer/send", json=body, check_status=False)
+        except (ApiError, httpx.HTTPError, ValueError):
+            raise PrinterSendError("printer_send_outcome_unknown", _PRINTER_SEND_UNKNOWN) from None
+
+        code = response.status_code
+        try:
+            reply = response.json()
+        except ValueError:
+            reply = {}
+        reply = reply if isinstance(reply, dict) else {}
+        if code == 401:
+            raise PrinterSendError("unauthorized", str(error_from_status(401, {})))
+        error = reply.get("error")
+        if code in (404, 405, 501) and error in (None, "not_found", "method_not_allowed"):
+            raise PrinterSendError("printer_send_unsupported", _PRINTER_SEND_UNSUPPORTED)
+        if code in (400, 403, 409, 422) and isinstance(error, str) and error in _PRINTER_SEND_REFUSALS:
+            raise PrinterSendError(error, _PRINTER_SEND_REFUSALS[error])
+        result = reply.get("status")
+        if "error" not in reply and (code, result) in ((202, "queued"), (200, "complete")):
+            return {"status": result, "filename": filename, "start_print_requested": start_print}
+        raise PrinterSendError("printer_send_outcome_unknown", _PRINTER_SEND_UNKNOWN)
 
     # Project files (fork v2.4.2-mcp.15 and later). Paths are on the OrcaSlicer host.
     async def get_project(self) -> dict:

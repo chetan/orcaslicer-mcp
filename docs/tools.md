@@ -1,6 +1,6 @@
 # Tools
 
-77 tools, plus three ready-made prompts (`slice-a-model`, `optimize-print-time`, `edit-preset-safely`) and the settings reference as MCP resources.
+78 tools, plus three ready-made prompts (`slice-a-model`, `optimize-print-time`, `edit-preset-safely`) and the settings reference as MCP resources.
 
 | | | |
 |---|---|---|
@@ -14,6 +14,7 @@
 | **Plates** | Build a project with several plates, one part per plate, each sliced on its own, and name them. Add a pause, a filament change or custom G-code at a height. | `list_plates` `add_plate` `select_plate` `delete_plate` `move_object_to_plate` `rename_plate` `get_layer_gcode` `set_layer_gcode` |
 | **Projects** | Save, open and start projects as the File menu does, browse and tidy project files, and see whether there is something to save. | `save_project` `open_project` `new_project` `get_project` `list_recent_projects` `open_recent_project` `forget_recent_project` `browse_projects` `move_project_file` `delete_project_file` |
 | **Your printer** | Read what a Klipper, OctoPrint or Bambu Lab printer is doing (a Bambu Lab printer through OrcaSlicer's own connection: stage, the printer's time left, chamber, fans, HMS faults), wait for a print to reach a stage, list past jobs (Klipper), and check the profile matches the printer: its Klipper limits, or on a Bambu Lab printer that each filament's slot preset matches what its AMS tray holds. Read-only. With several Bambu Lab printers, see which one OrcaSlicer's Device tab has selected and switch it. | `get_printer_status` `wait_for_printer` `list_print_history` `check_printer_match` `list_printers` `select_printer` |
+| **Send a slice** | [Upload the current slice](printer-feedback.md#send-a-slice) through OrcaSlicer's active print host on the chetan/OrcaSlicer fork. A print start requires explicit user confirmation. | `send_to_printer` |
 | **Calibration** | Set up OrcaSlicer's calibration tests (temperature, flow, pressure advance, max flow, retraction, VFA) on a new plate. | `run_calibration` |
 | **Learning from prints** | Record each slice with its settings, match it to how the print turned out, and recall that next time. | `recall_prints` `remember` |
 
